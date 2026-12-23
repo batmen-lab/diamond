@@ -97,7 +97,7 @@ class PipelineTests(unittest.TestCase):
                 scores[0, 1] = seed
                 data.update(seed=seed, interactions=scores.tolist())
                 (folder / f"func1_seed{seed}.json").write_text(json.dumps(data))
-                fdr_control.fdr_control(folder)
+                fdr_control.fdr_control(folder, target_fdr=0.20 if seed == 10 else 0.05)
 
             out = folder / "fdr_control"
             attrs = pd.read_csv(out / "attributions.csv")
@@ -106,6 +106,7 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(attrs.groupby("seed").size().tolist(), [2*p, 2*p])
         self.assertEqual(metrics.seed.tolist(), [0, 1])
+        self.assertEqual(metrics.target_fdr.tolist(), [0.05, 0.05])
         self.assertEqual(pairs.groupby("seed").interaction.max().tolist(), [2, 10])
         means = pairs.groupby("seed").interaction.transform("mean")
         np.testing.assert_allclose(pairs.obs, np.log1p(pairs.interaction / means))

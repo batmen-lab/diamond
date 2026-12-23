@@ -42,7 +42,7 @@ If you already have the run JSON files from `src/sim.py` or `src/real.py`, you c
 python src/fdr_control.py --data_dir output/simulation/mlp_knockoffsdiag_eg --target_fdr 0.20
 ```
 
-Each call **replaces** `attributions.csv`, `interactions.csv` and `fdr_power.csv` in the directory's `fdr_control/` subfolder. Copy earlier CSVs elsewhere first if you want to compare versions. The source JSON files are unchanged. For each simulation response, the first 20 files in numeric seed order are used, or all files if fewer are available. The CSV column `seed` identifies the zero-based calibration round.
+Each call **replaces** `attributions.csv`, `interactions.csv` and `fdr_power.csv` in the directory's `fdr_control/` subfolder. Copy earlier CSVs elsewhere first if you want to compare versions. The source JSON files are unchanged. The full notebooks read the target from `fdr_power.csv` when drawing reference lines. For older files without this column, they use 0.20. For each simulation response, the first 20 files in numeric seed order are used, or all files if fewer are available. The CSV column `seed` identifies the zero-based calibration round.
 
 In `interactions.csv`, `interaction` is the raw score, `obs` and `pred` are on the transformed scale, and `calibrated_interaction` is the final ranking score. Reported pairs have `type == "Original"` and `calibrated_interaction >= calibrated_threshold`. In simulations with known truth, `calibrated_fdr` in `fdr_power.csv` is the false discovery proportion for one run. Its mean across runs estimates FDR.
 

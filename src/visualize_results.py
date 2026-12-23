@@ -120,7 +120,7 @@ def plot_attribution_distribution(attributions_df: pd.DataFrame, save_dir: str) 
 
                 plt.close('all')
 
-def plot_q_values(interactions_df: pd.DataFrame, save_dir: str) -> None:
+def plot_q_values(interactions_df: pd.DataFrame, save_dir: str, target_fdr: float = 0.2) -> None:
     sns.set_theme(style='white')
     tab10 = sns.color_palette()
     original_df = interactions_df[interactions_df['type'] == 'Original']
@@ -175,7 +175,7 @@ def plot_q_values(interactions_df: pd.DataFrame, save_dir: str) -> None:
             plt.xlabel('')
             plt.ylabel('Q-value')
             plt.ylim(-0.02, 1.02)
-            plt.axhline(y=0.2, color='r', linestyle='--', label='Target FDR')
+            plt.axhline(y=target_fdr, color='r', linestyle='--', label='Target FDR')
 
                     
             # Add legend for 'True' subtype and cutoff line
@@ -238,7 +238,8 @@ def plot_knockoff_stats(interactions_df: pd.DataFrame, save_dir: str) -> None:
                 plt.close('all')
 
         
-def plot_metric(results_df: pd.DataFrame, save_dir: str, metric2label: dict, simulation: bool = True) -> None:
+def plot_metric(results_df: pd.DataFrame, save_dir: str, metric2label: dict,
+                simulation: bool = True, target_fdr: float = 0.2) -> None:
     if simulation:
         order = ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10']
     else:
@@ -260,7 +261,7 @@ def plot_metric(results_df: pd.DataFrame, save_dir: str, metric2label: dict, sim
         plt.ylim(0, 1.05)
 
         if 'fdr' in metric:
-            plt.axhline(y=0.2, color='r', linestyle='--', label='Target FDR')
+            plt.axhline(y=target_fdr, color='r', linestyle='--', label='Target FDR')
 
         annotate_bar_plot(plt.gca())
 
@@ -464,6 +465,8 @@ def visualize_results(data_dir: str) -> None:
         print('Loaded existing data')
         interactions_df = pd.read_csv(interactions_df_path)
         fdr_power_df = pd.read_csv(fdr_power_df_path)
+        # Earlier CSVs did not record the target. Keep their original reference line.
+        target_fdr = fdr_power_df['target_fdr'].iloc[0] if 'target_fdr' in fdr_power_df else 0.2
 
         metric2label = {
             'uncalibrated_auc': 'Uncalibrated AUC',
@@ -475,8 +478,8 @@ def visualize_results(data_dir: str) -> None:
         }
         simulation = True if 'simulation' in data_dir else False
         if simulation:
-            plot_metric(fdr_power_df, fig_dir, metric2label, simulation=simulation)
-        plot_q_values(interactions_df, fig_dir)
+            plot_metric(fdr_power_df, fig_dir, metric2label, simulation=simulation, target_fdr=target_fdr)
+        plot_q_values(interactions_df, fig_dir, target_fdr=target_fdr)
         # plot_knockoff_stats(interactions_df, fig_dir)
         plot_interaction_distribution(interactions_df, fig_dir, log_scale=False)
         if os.path.exists(attributions_df_path):

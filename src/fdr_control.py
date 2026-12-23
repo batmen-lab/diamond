@@ -239,6 +239,7 @@ def fdr_control(data_dir: str, target_fdr: float = 0.2) -> None:
                 record = {
                     'seed': round_idx,
                     'dataset': dataset,
+                    'target_fdr': target_fdr,
                 }
 
                 uncalibrated_interactions = [(row['pair'], row['interaction']) for _, row in round_interactions_df.iterrows()]
