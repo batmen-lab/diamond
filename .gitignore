@@ -170,3 +170,6 @@ data/*
 *.pdf
 *.txt
 *.txt.bin
+
+# Generated tutorial outputs
+/output/tutorials/
