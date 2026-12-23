@@ -1,6 +1,7 @@
 """Run Diamond on the F1 benchmark with XGBoost and held-out TreeSHAP scores."""
 
 import argparse
+from itertools import combinations
 from pathlib import Path
 import sys
 
@@ -26,6 +27,13 @@ def benchmark(seed=0):
     return x, xk, y.ravel()
 
 
+def benchmark_pairs(x):
+    """Get the answer key from F1. Only evaluation uses these labels."""
+    _, groups, _ = generate_interaction_response(x.to_numpy(), func_num=1)
+    return {(x.columns[i], x.columns[j]) for group in groups
+            for i, j in combinations(sorted(group), 2)}
+
+
 def tree_scores(model, held_out):
     """Mean absolute TreeSHAP scores for a fitted single-output XGBoost model."""
     booster = model.get_booster()
@@ -46,6 +54,11 @@ def main():
     args = parser.parse_args()
 
     x, xk, y = benchmark()
+    truth = benchmark_pairs(x)
+    print(f"F1 has {len(truth)} interacting pairs among {x.shape[1]} features.")
+    print("X2 changes the effect of X1. X4 changes the outcome independently of X1.\n")
+
+    # Fit on original features and their controls. Explain only the held-out rows.
     design = pd.concat([x, xk.add_prefix("knockoff_")], axis=1)
     model = xgb.XGBRegressor(n_estimators=100, max_depth=4, learning_rate=0.1,
                              tree_method="hist", n_jobs=1, random_state=0)
@@ -55,10 +68,20 @@ def main():
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     pairs.to_csv(args.output, index=False)
+    # Compare against the formula only after Diamond has made its decisions.
     hits = pairs.loc[pairs.selected]
-    print(f"Selected {len(hits)} of {len(pairs)} pairs at target FDR {args.target_fdr:g}.")
-    if not hits.empty:
-        print(hits[["feature_1", "feature_2", "score", "q_value"]].round(4).to_string(index=False))
+    reported = set(zip(hits.feature_1, hits.feature_2))
+    print(f"{'Pair':<14}{'Interacts in F1?':<20}Selected by Diamond?")
+    for pair in [("X1", "X2"), ("X1", "X4")]:
+        name = " and ".join(pair)
+        expected = "Yes" if pair in truth else "No"
+        selected = "Yes" if pair in reported else "No"
+        print(f"{name:<14}{expected:<20}{selected}")
+    print(f"\nSelected {len(hits)} of {len(pairs)} pairs at target FDR {args.target_fdr:g}.")
+    if reported:
+        print(", ".join(f"{a} with {b}" for a, b in zip(hits.feature_1, hits.feature_2)))
+    print(f"Recovered {len(reported & truth)} of {len(truth)} true pairs. "
+          f"Missed {len(truth - reported)}. False discoveries = {len(reported - truth)}.")
     print(f"All pairs saved to {args.output}")
 
 
