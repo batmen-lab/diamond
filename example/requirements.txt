@@ -1,11 +1,13 @@
-# Tested with Python 3.12. Only the two CPU tutorials and tests need these.
+# CPU tutorials and tests, tested with Python 3.12.
 numpy==1.26.4
 scipy==1.11.4
 pandas==2.2.3
 scikit-learn==1.4.2
 pygam==0.9.1
-torch==2.2.2
+torch==2.3.1
+einops==0.8.1
 xgboost==2.0.3
+statsmodels==0.14.4
 tqdm==4.70.2
 matplotlib==3.11.2
 jupyterlab==4.7.0

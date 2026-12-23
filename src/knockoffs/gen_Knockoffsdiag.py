@@ -211,7 +211,7 @@ def get_null_pis(B, p):
     -------
     pi0 : array-like of shape (B, p)
         Each row contains a vector of
-        p \pi statistics
+        p values of the π statistic
     
     """
     pi0 = np.zeros((B, p))
@@ -366,12 +366,10 @@ def _get_samples_ko(X, pred, j, discrete=False, adjust_marg=True, seed=None):
     Returns:
         sample: Knockoff for variable j.
     """
-    np.random.seed(seed)
-    n, p = X.shape
+    n = len(X)
 
     residuals = X[:, j] - pred
-    indices_ = np.arange(residuals.shape[0])
-    np.random.shuffle(indices_)
+    indices_ = np.random.RandomState(seed).permutation(n)
 
     sample = pred + residuals[indices_]
 
@@ -390,17 +388,20 @@ def conditional_sequential_gen_ko(X, discrete, n_jobs=1, method_ko_gen='lasso', 
         discrete (array): Indicates discrete or continuous data.
         n_jobs (int, optional): Number of parallel jobs. Defaults to 1.
         method_ko_gen (str, optional): Classifier used. Defaults to "lasso".
-        adjust_marg (bool, optional): Whether to adjust marginals or not. Defaults to True.
-        seed (int, optional): seed. Defaults to None.
+        adjust_marg (bool, optional): Adjust marginals. Defaults to False.
+        seed (int, optional): Seed for the per-column residual shuffles.
     Returns:
         samples: Knockoffs for all variables in X.
     """
     
     rng = check_random_state(seed)
     n, p = X.shape
+    # Give each column a separate reproducible shuffle, independent of worker order.
+    seeds = rng.randint(0, 2**31 - 1, size=p) if seed is not None else [None] * p
     preds = np.array(Parallel(n_jobs=n_jobs)(delayed(
         _get_single_clf_ko)(X, j, method_ko_gen) for j in tqdm(range(p))))
     samples = np.hstack(Parallel(n_jobs=n_jobs)(delayed(
-        _get_samples_ko)(X, preds[j], j, discrete=discrete, adjust_marg=adjust_marg) for j, discrete in tqdm(enumerate(discrete))))
+        _get_samples_ko)(X, preds[j], j, discrete=discrete, adjust_marg=adjust_marg,
+                         seed=seeds[j]) for j, discrete in tqdm(enumerate(discrete))))
     
     return samples
