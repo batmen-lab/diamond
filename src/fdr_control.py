@@ -12,9 +12,18 @@ from tqdm import tqdm
 from models import model_utils
 
 
+def _feature_names(data):
+    """Label the p original features followed by the p knockoffs."""
+    if 'feat_names' in data:
+        names = data['feat_names']
+        return names + [f'knockoff_{name}' for name in names]
+    p = len(data['attributions']) // 2
+    return [f'feature_{i}' for i in range(p)] + [f'knockoff_{i}' for i in range(p)]
+
+
 def prepare_attribution_dataframe(data: dict) -> pd.DataFrame:
     attributions = np.array(data['attributions'])
-    feat_names = data['feat_names'] + [f'knockoff_{name}' for name in data['feat_names']] if 'feat_names' in data else [f'feature_{i}' for i in range(len(attributions // 2))] + [f'knockoff_{i}' for i in range(len(attributions // 2))]
+    feat_names = _feature_names(data)
     attribution_records = []
     for i, attr in enumerate(attributions):
         record = {
@@ -40,7 +49,7 @@ def prepare_interaction_dataframe(data: dict) -> pd.DataFrame:
     index_groups = {key: [(i, j) for i, j in data[key]] for key in ['true_pairs', 'false_pairs', 'original_knockoff_pairs', 'knockoff_knockoff_pairs']}
     original_pairs = index_groups['true_pairs'] + index_groups['false_pairs']
     knockoff_pairs = index_groups['original_knockoff_pairs'] + index_groups['knockoff_knockoff_pairs']
-    feat_names = data['feat_names'] + [f'knockoff_{name}' for name in data['feat_names']] if 'feat_names' in data else [f'feature_{i}' for i in range(len(attributions // 2))] + [f'knockoff_{i}' for i in range(len(attributions // 2))]
+    feat_names = _feature_names(data)
 
     interaction_records = []
     for (i, j), subtype in zip(original_pairs + knockoff_pairs, 
@@ -73,7 +82,40 @@ def prepare_interaction_dataframe(data: dict) -> pd.DataFrame:
     return interaction_df
 
 
+def calibrate_interactions(attr_onehot, projected_pair_onehot, raw, weights, is_knockoff):
+    """Return the log scores, fitted baselines and scores used for ranking.
+
+    Each row of attr_onehot contains the nonnegative global attributions of
+    the two endpoints, with zeros elsewhere. is_knockoff marks pairs with
+    at least one knockoff. No labels about true interactions enter the fit.
+    """
+    raw = np.asarray(raw, dtype=float)
+    attr_onehot = np.asarray(attr_onehot, dtype=float)
+    is_knockoff = np.asarray(is_knockoff, dtype=bool)
+    if not (np.isfinite(raw).all() and np.isfinite(attr_onehot).all()):
+        raise ValueError("Interaction scores and attributions must be finite.")
+    if (raw < 0).any() or (attr_onehot < 0).any():
+        raise ValueError("Expected nonnegative mean absolute scores and attributions.")
+
+    # The second-largest entry is the smaller endpoint, even when it is zero.
+    # It is large only if both features are important.
+    weaker = np.partition(attr_onehot, -2, axis=1)[:, -2]
+    joint = np.log1p(weaker / max(attr_onehot.max(axis=0).mean(), 1e-12))
+    design = np.column_stack([attr_onehot, projected_pair_onehot, joint])
+    obs = np.log1p(raw / max(raw.mean(), 1e-12))
+
+    model = LinearGAM(n_splines=6)
+    model.fit(design, obs, weights=weights)
+    pred = model.predict(design)
+    residual = np.maximum(0.0, obs - pred)
+    # Empirical adjustment to the ranking, applied once even for two knockoffs.
+    residual[is_knockoff] *= 2.0
+    return obs, pred, residual
+
+
 def fdr_control(data_dir: str, target_fdr: float = 0.2) -> None:
+    """Recompute CSV results from score JSONs, including when older CSVs exist."""
+    data_dir = os.fspath(data_dir)
     # Set output directory and file paths
     output_dir = f'{data_dir}/fdr_control'
     os.makedirs(output_dir, exist_ok=True)
@@ -81,11 +123,12 @@ def fdr_control(data_dir: str, target_fdr: float = 0.2) -> None:
     interactions_df_path = f'{output_dir}/interactions.csv'
     fdr_power_df_path = f'{output_dir}/fdr_power.csv'
     
-    if all([os.path.exists(f) for f in [attributions_df_path, interactions_df_path, fdr_power_df_path]]):
-        print('FDR control results already exist')
+    # Cached CSVs may reflect another calibration, set of runs, or FDR target.
+    result_files = sorted(f for f in os.listdir(data_dir) if f.endswith('.json'))
+    if not result_files:
+        raise ValueError(f"No score JSON files found in {data_dir}")
     else:
         print('Running FDR control')
-        result_files = [f for f in os.listdir(data_dir) if f.endswith('.json')]
         attributions_dfs = []
         interactions_dfs = []
         fdr_power_records = []
@@ -96,16 +139,19 @@ def fdr_control(data_dir: str, target_fdr: float = 0.2) -> None:
             with open(f'{data_dir}/{result_file}', 'r') as file:
                 try:
                     data = json.load(file)
-                    dataset = f'F{data["func_num"]}' if 'func_num' in data else data['dataset']
-                    if dataset not in dataset_files:
-                        dataset_files[dataset] = []
-                    dataset_files[dataset].append(result_file)
+                    simulation = 'func_num' in data
+                    dataset = f'F{data["func_num"]}' if simulation else data['dataset']
+                    key = (dataset, simulation)
+                    dataset_files.setdefault(key, []).append((data['seed'], result_file))
                 except json.JSONDecodeError:
                     continue
 
-        simulation = True if 'func_num' in data else False
-
-        for dataset, files in dataset_files.items():
+        if not dataset_files:
+            raise ValueError(f"No readable score JSON files found in {data_dir}")
+        for (dataset, simulation), runs in dataset_files.items():
+            # The round seeds the projection. Match it to numeric simulation
+            # seeds deterministically, including seeds 10 and above.
+            files = [filename for _, filename in sorted(runs)]
             print(f'Processing dataset: {dataset}')
             num_rounds = min(20, len(files)) if simulation else 20
             for round_idx in tqdm(range(num_rounds)):
@@ -158,7 +204,6 @@ def fdr_control(data_dir: str, target_fdr: float = 0.2) -> None:
                 round_interactions_df['seed'] = round_idx
 
                 # Prepare data for calibration
-                round_interactions_df['calibrated_interaction'] = round_interactions_df['interaction']
                 attr_onehot = np.array(round_interactions_df['attr_onehot'].values.tolist())
                 pair_onehot = np.array(round_interactions_df['pair_onehot'].values.tolist())
                 if any(m for m in ['mlp', 'transformer'] if m in data_dir):
@@ -181,19 +226,12 @@ def fdr_control(data_dir: str, target_fdr: float = 0.2) -> None:
                 stabilized_factor = np.mean(y_train)
                 round_interactions_df['IPTW'] = round_interactions_df.apply(lambda row: stabilized_factor / row['propensity_score'] if row['type'] == 'Original' else (1 - stabilized_factor) / (1 - row['propensity_score']), axis=1)
 
-                X_test = np.concatenate([attr_onehot, projected_pair_onehot], axis=1)
-                obs = round_interactions_df['calibrated_interaction'].values
-
-                X_train = X_test.copy()
-                y_train = obs.copy()
-
-                # Train model to calibrate interactions
-                model = LinearGAM(constraints=None, penalties=None)
-                model.fit(X_train, y_train, weights=1 / round_interactions_df['IPTW'].values)
-
-                pred = model.predict(X_test)
-                residual = np.abs(obs - pred)
-
+                obs, pred, residual = calibrate_interactions(
+                    attr_onehot, projected_pair_onehot,
+                    raw=round_interactions_df['interaction'].to_numpy(),
+                    weights=1 / round_interactions_df['IPTW'].to_numpy(),
+                    is_knockoff=round_interactions_df['type'].eq('Knockoff').to_numpy(),
+                )
                 round_interactions_df['obs'] = obs
                 round_interactions_df['pred'] = pred
                 round_interactions_df['calibrated_interaction'] = residual

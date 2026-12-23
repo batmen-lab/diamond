@@ -282,19 +282,12 @@ def get_selected_interactions(interactions, p, q):
             cutoff = t
         if score > q:
             break
-    selected_interaction = []
-    selected_knockoffs = []
-    for idx, score in interactions:
-        i, j = idx
-        if score >= cutoff:
-            if (i < p) and (j < p):
-                selected_interaction.append((idx, score))
-            else:
-                selected_knockoffs.append((idx, score))
-    
-    if len(selected_interaction) == 1 and len(selected_knockoffs) == 0:
-        selected_interaction = []
-    
+    # Keep every qualifying original pair, including a lone discovery.
+    selected_interaction = [
+        (pair, value) for pair, value in interactions
+        if value >= cutoff and pair[0] < p and pair[1] < p
+    ]
+
     max_score = np.max(inter_score_arr)
     if cutoff == np.inf or len(selected_interaction) == 0:
         cutoff = max_score + 1e-6

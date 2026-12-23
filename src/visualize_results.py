@@ -41,8 +41,9 @@ def plot_interaction_distribution(interactions_df: pd.DataFrame, save_dir: str, 
                               s=10,
                               alpha=0.8)
                 
-                # Set log scale if specified
-                if log_scale:
+                # The positive-part residual can be exactly zero. Keep that mass visible.
+                use_log = log_scale and (interactions_df_func[col] > 0).all()
+                if use_log:
                     plt.yscale('log')
                 
                 plt.title(f'{dataset} - {col}')
@@ -72,7 +73,8 @@ def plot_interaction_distribution(interactions_df: pd.DataFrame, save_dir: str, 
                 plt.xlabel('Interaction Score')
                 plt.ylabel('Cumulative Density')
                 plt.ylim(-0.02, 1.02)
-                plt.xscale('log')
+                if use_log:
+                    plt.xscale('log')
                 plt.tight_layout()
                 plt.savefig(f'{save_dir}/{dataset}_{seed}_{col}_ecdf.pdf')
 

@@ -105,6 +105,7 @@ def generate_and_preprocess_data(num_samples, num_features, func_num, knockoff, 
     elif knockoff == 'knockoffsdiag':
         X_knockoff = gen_Knockoffsdiag.conditional_sequential_gen_ko(X_scaled, np.zeros(X_scaled.shape[1]), n_jobs=20, seed=seed)
     elif knockoff == 'permutation':
+        # Negative control: reorder whole columns to reuse original features as invalid knockoffs.
         X_knockoff = np.random.permutation(X_scaled.T).T
     elif knockoff == 'self':
         X_knockoff = X_scaled
